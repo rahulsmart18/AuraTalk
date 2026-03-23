@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f8f7ff;
+  --foreground: #16131f;
+  --card: #ffffff;
+  --card-foreground: #1d1437;
+  --muted: #efeafd;
+  --muted-foreground: #5c5670;
+  --border: #d9cef8;
+  --primary: #7c3aed;
+  --primary-foreground: #f7f3ff;
+  --accent: #0ea5e9;
+
+  /* Scrollbar */
+  --scrollbar-thumb: rgba(124, 58, 237, 0.55);
+  --scrollbar-track: rgba(233, 219, 255, 0.35);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+.dark {
+  --background: #08070d;
+  --foreground: #f4f2ff;
+  --card: #120f1c;
+  --card-foreground: #f4f0ff;
+  --muted: #191427;
+  --muted-foreground: #a59fb9;
+  --border: #2d2344;
+  --primary: #9d68ff;
+  --primary-foreground: #140a29;
+  --accent: #22d3ee;
+
+  /* Scrollbar */
+  --scrollbar-thumb: rgba(157, 104, 255, 0.7);
+  --scrollbar-track: rgba(34, 211, 238, 0.14);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans), Arial, Helvetica, sans-serif;
+}
+
+* {
+  border-color: var(--border);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+/* Scrollbars (WebKit + Firefox) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 9999px;
+  border: 2px solid var(--scrollbar-track);
+}
+
+.glass {
+  backdrop-filter: blur(8px);
+  background: color-mix(in oklab, var(--card) 88%, transparent);
+}
+
+.hero-gradient {
+  background:
+    radial-gradient(circle at 20% 20%, rgba(124, 58, 237, 0.2), transparent 35%),
+    radial-gradient(circle at 90% 10%, rgba(14, 165, 233, 0.2), transparent 38%),
+    linear-gradient(120deg, rgba(124, 58, 237, 0.06), rgba(14, 165, 233, 0.06));
+}
