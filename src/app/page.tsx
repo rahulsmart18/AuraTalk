@@ -1,600 +1,326 @@
-"use client";
-
-import { useEffect, useMemo, useState } from "react";
-import { LogOut, MessageCircleHeart, Send, Sparkles } from "lucide-react";
-import { AnimatePresence, motion } from "framer-motion";
-import dynamic from "next/dynamic";
-import { OnboardingForm } from "@/components/onboarding-form";
-import { PersonalityPicker } from "@/components/personality-picker";
-import { ChatWindow } from "@/components/chat-window";
-import { FeedbackPanel } from "@/components/feedback-panel";
-import { AnimatedBackground } from "@/components/animated-background";
-import { getSupabaseBrowserClient } from "@/lib/supabase";
+import Link from "next/link";
 import {
-  ChatMessage,
-  OnboardingData,
-  Personality,
-  SessionSummary,
-} from "@/types/chat";
-import { randomId } from "@/lib/utils";
+  Brain,
+  Clock,
+  Ear,
+  Heart,
+  Lock,
+  MessageSquareDashed,
+  Quote,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Star,
+  TrendingUp,
+} from "lucide-react";
+import { MarketingShell } from "@/components/layout/marketing-shell";
+import { HeroSection } from "@/components/landing/hero-section";
+import { CtaButton } from "@/components/landing/cta-button";
+import { ChatPreview } from "@/components/landing/chat-preview";
+import { DashboardPreview } from "@/components/landing/dashboard-preview";
+import { PricingCards } from "@/components/premium/pricing-cards";
+import { LockedFeaturesGrid } from "@/components/premium/locked-features-grid";
+import { SectionHeading } from "@/components/ui/section-heading";
+import { Card } from "@/components/ui/card";
+import { PremiumBadge } from "@/components/ui/premium-badge";
+import { Icon } from "@/components/icon";
+import { SCENARIOS } from "@/lib/scenarios";
 
-const ThemeToggle = dynamic(
-  () => import("@/components/theme-toggle").then((mod) => mod.ThemeToggle),
-  { ssr: false },
-);
+const pains = [
+  {
+    icon: Brain,
+    text: "Do you overthink every reply before you hit send?",
+  },
+  {
+    icon: Ear,
+    text: "Does awkward silence make you freeze mid-conversation?",
+  },
+  {
+    icon: MessageSquareDashed,
+    text: "Nervous talking to someone you actually like?",
+  },
+  {
+    icon: RefreshCw,
+    text: "Replay interviews and chats in your head for hours?",
+  },
+];
 
-function toRequestHistory(messages: ChatMessage[]) {
-  return messages.map((m) => ({ role: m.role, content: m.content }));
-}
+const solutions = [
+  {
+    icon: Lock,
+    title: "Completely private",
+    body: "Practice without anyone watching. Your growth stays yours.",
+  },
+  {
+    icon: Heart,
+    title: "Zero judgment",
+    body: "Mess up freely — that's how real confidence is built.",
+  },
+  {
+    icon: Clock,
+    title: "Your own pace",
+    body: "Two minutes or twenty. Practice when nerves hit.",
+  },
+  {
+    icon: Sparkles,
+    title: "Confidence coaching",
+    body: "Gentle feedback that helps you communicate better, not lectured.",
+  },
+];
 
-export default function Home() {
-  const supabase = useMemo(() => getSupabaseBrowserClient(), []);
+const testimonials = [
+  {
+    name: "Maya, 24",
+    quote:
+      "I stopped rehearsing texts for an hour. Conversations finally feel natural.",
+  },
+  {
+    name: "Daniel, 29",
+    quote:
+      "Interview practice here calmed my nerves. I walked in actually ready.",
+  },
+  {
+    name: "Priya, 21",
+    quote:
+      "A safe place to be awkward first — so I'm less awkward in real life.",
+  },
+];
 
-  const [authLoading, setAuthLoading] = useState(true);
-  const [accessToken, setAccessToken] = useState<string | null>(null);
-  const [userId, setUserId] = useState<string | null>(null);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [profileError, setProfileError] = useState<string | null>(null);
-  const [personalityModalOpen, setPersonalityModalOpen] = useState(false);
-  const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
-
-  const [onboarding, setOnboarding] = useState<OnboardingData | null>(null);
-  const [personality, setPersonality] = useState<Personality>("Friendly");
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [feedback, setFeedback] = useState<SessionSummary | null>(null);
-  const [input, setInput] = useState("");
-  const [typing, setTyping] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [sessionLoading, setSessionLoading] = useState(false);
-
-  useEffect(() => {
-    let mounted = true;
-    async function initAuth() {
-      try {
-        if (!supabase) {
-          if (!mounted) return;
-          setAuthError("Supabase is not configured (missing env vars).");
-          setAuthLoading(false);
-          return;
-        }
-
-        const { data } = await supabase.auth.getSession();
-        const session = data.session;
-        if (!mounted) return;
-        setAccessToken(session?.access_token ?? null);
-        setUserId(session?.user?.id ?? null);
-        setAuthLoading(false);
-      } catch (e) {
-        if (!mounted) return;
-        setAuthError(
-          e instanceof Error ? e.message : "Could not load auth session",
-        );
-        setAuthLoading(false);
-      }
-    }
-
-    void initAuth();
-
-    if (!supabase) return;
-
-    const { data } = supabase.auth.onAuthStateChange((_event, next) => {
-      setAccessToken(next?.access_token ?? null);
-      setUserId(next?.user?.id ?? null);
-    });
-
-    return () => {
-      mounted = false;
-      data.subscription?.unsubscribe();
-    };
-  }, [supabase]);
-
-  const canChat = useMemo(
-    () => onboarding !== null && !!sessionId && !!accessToken && !sessionLoading,
-    [onboarding, sessionId, accessToken, sessionLoading],
-  );
-
-  async function handleGoogleAuth() {
-    setAuthError(null);
-    setProfileError(null);
-    try {
-      if (!supabase) throw new Error("Supabase is not configured.");
-      const redirectTo = window.location.origin;
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: { redirectTo },
-      });
-      if (error) throw error;
-    } catch (e) {
-      setAuthError(e instanceof Error ? e.message : "Google sign-in failed");
-    }
-  }
-
-  async function handleSignOut() {
-    try {
-      if (!supabase) return;
-      await supabase.auth.signOut();
-    } finally {
-      setOnboarding(null);
-      setSessionId(null);
-      setMessages([]);
-      setFeedback(null);
-      setProfileError(null);
-      setPersonalityModalOpen(false);
-      setFeedbackModalOpen(false);
-      setAuthError(null);
-    }
-  }
-
-  const historyStorageKey = useMemo(
-    () => (userId ? `auratalk-history-${userId}-${personality}` : ""),
-    [userId, personality],
-  );
-
-  const sessionStorageKey = useMemo(
-    () => (userId ? `auratalk-sessionId-${userId}-${personality}` : ""),
-    [userId, personality],
-  );
-
-  useEffect(() => {
-    if (!historyStorageKey || !onboarding) return;
-    const saved = localStorage.getItem(historyStorageKey);
-    if (!saved) return;
-    try {
-      const parsed = JSON.parse(saved) as ChatMessage[];
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        setMessages(parsed);
-      }
-    } catch {
-      localStorage.removeItem(historyStorageKey);
-    }
-  }, [historyStorageKey, onboarding]);
-
-  useEffect(() => {
-    if (!historyStorageKey || !onboarding || messages.length === 0) return;
-    localStorage.setItem(historyStorageKey, JSON.stringify(messages));
-  }, [messages, historyStorageKey, onboarding]);
-
-  useEffect(() => {
-    // Load saved onboarding profile after Google auth.
-    if (!userId || !accessToken) return;
-    if (onboarding) return;
-
-    let cancelled = false;
-
-    async function loadProfile() {
-      try {
-        const res = await fetch("/api/profile", {
-          method: "GET",
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
-        });
-
-        if (!res.ok) return;
-        const json = (await res.json()) as { onboarding?: OnboardingData | null };
-        if (!cancelled && json.onboarding) {
-          setOnboarding(json.onboarding);
-        }
-      } catch {
-        // Ignore; user can always complete onboarding manually.
-      }
-    }
-
-    void loadProfile();
-    return () => {
-      cancelled = true;
-    };
-  }, [userId, accessToken, onboarding]);
-
-  // Ensure we always talk to the server session that matches the selected personality.
-  useEffect(() => {
-    if (!onboarding || !sessionStorageKey || !accessToken) return;
-
-    let cancelled = false;
-
-    async function ensureSession() {
-      setSessionLoading(true);
-      try {
-        const savedSessionId = localStorage.getItem(sessionStorageKey);
-        let sid: string | null = savedSessionId;
-
-        if (!sid) {
-          const res = await fetch("/api/session", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${accessToken}`,
-            },
-            body: JSON.stringify({ onboarding, personality }),
-          });
-          if (res.ok) {
-            const json = (await res.json()) as { sessionId?: string | null };
-            sid = json.sessionId ?? null;
-            if (sid) localStorage.setItem(sessionStorageKey, sid);
-          }
-        }
-
-        if (!cancelled) setSessionId(sid);
-
-        if (sid) {
-          const res = await fetch(
-            `/api/session?sessionId=${encodeURIComponent(sid)}`,
-            {
-              headers: {
-                Authorization: `Bearer ${accessToken}`,
-              },
-            },
-          );
-          if (res.ok) {
-            const json = (await res.json()) as { messages?: ChatMessage[] };
-            if (json.messages && !cancelled) {
-              setMessages(json.messages);
-            }
-          }
-        }
-      } finally {
-        if (!cancelled) setSessionLoading(false);
-      }
-    }
-
-    void ensureSession();
-    return () => {
-      cancelled = true;
-    };
-  }, [onboarding, personality, sessionStorageKey, accessToken, userId]);
-
-  useEffect(() => {
-    // Feedback is personality/session-specific.
-    setFeedback(null);
-  }, [personality]);
-
-  async function handleOnboardingSubmit(data: OnboardingData) {
-    setProfileError(null);
-    if (!accessToken) return;
-
-    if (data.age < 18) {
-      setProfileError("18+ only. Sorry da, can't proceed if you're under 18.");
-      return;
-    }
-
-    const res = await fetch("/api/profile", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({ onboarding: data }),
-    });
-
-    if (!res.ok) {
-      const json = (await res.json().catch(() => ({}))) as { error?: string };
-      setProfileError(json.error ?? "Could not save your profile.");
-      return;
-    }
-
-    setOnboarding(data);
-    setFeedback(null);
-    setMessages([]);
-    setSessionId(null);
-  }
-
-  async function sendMessage() {
-    if (!canChat || !input.trim() || busy || !onboarding || !sessionId) return;
-    if (!accessToken) return;
-
-    const userMessage: ChatMessage = {
-      id: randomId(),
-      role: "user",
-      content: input.trim(),
-      createdAt: new Date().toISOString(),
-    };
-
-    const draftInput = input;
-    setInput("");
-    setBusy(true);
-    setTyping(true);
-    const nextMessages = [...messages, userMessage];
-    setMessages(nextMessages);
-
-    try {
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          sessionId,
-          onboarding,
-          personality,
-          latestUserMessage: draftInput.trim(),
-          history: toRequestHistory(nextMessages),
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? "Could not send message");
-
-      setMessages((prev) => [...prev, json.message as ChatMessage]);
-      setFeedback(null);
-    } catch (error) {
-      const content =
-        error instanceof Error ? error.message : "Something went wrong. Please retry.";
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: randomId(),
-          role: "assistant",
-          content,
-          createdAt: new Date().toISOString(),
-        },
-      ]);
-    } finally {
-      setTyping(false);
-      setBusy(false);
-    }
-  }
-
-  async function analyzeConversation() {
-    if (!onboarding || messages.length < 3 || !sessionId) return;
-    if (!accessToken) return;
-    setBusy(true);
-    try {
-      const res = await fetch("/api/feedback", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          sessionId,
-          onboarding,
-          personality,
-          transcript: toRequestHistory(messages),
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? "Feedback failed");
-      setFeedback(json.feedback as SessionSummary);
-      setFeedbackModalOpen(true);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const authed = !!accessToken && !!userId;
-
-  if (authLoading) {
-    return (
-      <main className="relative hero-gradient min-h-[100dvh]">
-        <AnimatedBackground />
-        <div className="relative mx-auto flex min-h-[100dvh] max-w-2xl items-center justify-center px-3">
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="rounded-3xl border border-border/60 bg-card/40 p-6 text-center backdrop-blur-md"
-          >
-            <p className="text-sm text-muted-foreground">Loading your account…</p>
-          </motion.div>
-        </div>
-      </main>
-    );
-  }
-
-  if (!authed) {
-    return (
-      <main className="relative hero-gradient min-h-[100dvh]">
-        <AnimatedBackground />
-        <div className="relative mx-auto flex min-h-[100dvh] max-w-2xl items-center justify-center px-3">
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="w-full rounded-3xl border border-border/70 bg-card/40 p-6 shadow-[0_20px_70px_rgba(124,58,237,0.08)] backdrop-blur-md"
-          >
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight">
-                  <MessageCircleHeart className="h-6 w-6 text-primary" />
-                  AuraTalk Trainer
-                </h1>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Realistic chats to build confidence + respect.
-                </p>
-              </div>
-              <ThemeToggle />
-            </div>
-
-            <div className="mt-6">
-              <button
-                type="button"
-                onClick={() => void handleGoogleAuth()}
-                className="w-full rounded-2xl bg-gradient-to-r from-accent to-primary px-4 py-3 text-sm font-semibold text-black shadow-[0_18px_45px_rgba(124,58,237,0.18)] transition hover:brightness-105"
-              >
-                Continue with Google
-              </button>
-              {authError ? (
-                <p className="mt-3 text-center text-sm text-red-400">{authError}</p>
-              ) : (
-                <p className="mt-3 text-center text-xs text-muted-foreground">
-                  18+ only. (We’ll verify your age during setup.)
-                </p>
-              )}
-            </div>
-          </motion.div>
-        </div>
-      </main>
-    );
-  }
-
+export default function LandingPage() {
   return (
-    <main className="relative hero-gradient min-h-screen px-3 py-6 sm:px-6 sm:py-8 lg:px-8">
-      <AnimatedBackground />
-      <section className="relative mx-auto flex min-h-[100dvh] max-w-5xl flex-col gap-4 pt-2">
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, ease: "easeOut" }}
-          className="glass flex items-center justify-between rounded-3xl border border-border/70 px-6 py-4"
-        >
-          <div>
-            <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
-              <MessageCircleHeart className="h-6 w-6 text-primary" />
-              AuraTalk Trainer
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              Build confidence, respect, and natural communication through realistic AI chats.
+    <MarketingShell>
+      <main id="main" className="flex-1">
+        {/* 1) Emotional Hero */}
+        <HeroSection />
+
+        {/* 2) Communication Pain Points */}
+        <section className="section-muted section-spacing">
+          <div className="page-container max-w-6xl">
+            <SectionHeading
+              eyebrow="You're not alone"
+              title="Communication anxiety is more common than you think"
+              description="Overthinking, awkward pauses, and fear of saying the wrong thing — millions feel this. You just need a safe place to practice."
+            />
+            <div className="r-grid-1-2-4 mt-10">
+              {pains.map((p) => (
+                <Card key={p.text} className="card-hover border-accent/10 p-5">
+                  <p.icon className="h-6 w-6 text-accent" />
+                  <p className="mt-3 text-sm font-medium leading-relaxed">
+                    {p.text}
+                  </p>
+                </Card>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 3) Safe Practice Environment */}
+        <section id="how" className="section-spacing">
+          <div className="page-container max-w-6xl">
+            <SectionHeading
+              eyebrow="Hope"
+              title="A safe space to become better at talking"
+              description="No stakes. No embarrassment. Just practice — until real conversations feel lighter."
+            />
+            <div className="r-grid-1-2-4 mt-10">
+              {solutions.map((s) => (
+                <Card key={s.title} className="card-hover p-6">
+                  <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-primary-soft text-primary">
+                    <s.icon className="h-5 w-5" />
+                  </span>
+                  <h3 className="mt-4 font-semibold">{s.title}</h3>
+                  <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                    {s.body}
+                  </p>
+                </Card>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 4) Real-Life Practice Scenarios */}
+        <section className="section-muted section-spacing">
+          <div className="page-container max-w-6xl">
+            <SectionHeading
+              eyebrow="Practice"
+              title="Rehearse the conversations that stress you out"
+              description="Friendly chat, shy mode, interviews, crush texting — practice what you'll face in real life."
+            />
+            <div className="r-grid-1-2-3 mt-10">
+              {SCENARIOS.map((s) => (
+                <Card
+                  key={s.id}
+                  className="card-hover relative p-5"
+                >
+                  {s.premium ? (
+                    <PremiumBadge className="absolute right-4 top-4" />
+                  ) : null}
+                  <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                    <Icon name={s.icon} className="h-5 w-5" />
+                  </span>
+                  <h3 className="mt-4 font-semibold">{s.title}</h3>
+                  <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                    {s.description}
+                  </p>
+                </Card>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 5) Demo AI Conversation Preview */}
+        <section className="section-spacing">
+          <div className="page-container r-grid-split max-w-6xl">
+            <div>
+              <SectionHeading
+                align="left"
+                eyebrow="Experience"
+                title="Practice that feels human — not robotic"
+                description="Warm, realistic replies that help you find your words. You're building communication skill, not chatting with a bot."
+              />
+              <ul className="mt-6 space-y-3 text-sm">
+                {[
+                  "Reduce awkwardness through low-pressure reps",
+                  "Build confidence before the real moment",
+                  "Get gentle coaching when you're stuck",
+                ].map((t) => (
+                  <li key={t} className="flex items-center gap-2.5">
+                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-success/15 text-success">
+                      <Sparkles className="h-3 w-3" />
+                    </span>
+                    {t}
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-7">
+                <CtaButton label="Start Practicing Free" />
+              </div>
+            </div>
+            <ChatPreview />
+          </div>
+        </section>
+
+        {/* 6) Progress Dashboard Preview */}
+        <section className="section-muted section-spacing">
+          <div className="page-container max-w-6xl">
+            <SectionHeading
+              eyebrow="Progress"
+              title="Watch your confidence grow — and feel it"
+              description="Scores, streaks, weekly growth, and badges. Small wins that make you want to come back tomorrow."
+            />
+            <div className="mx-auto mt-10 max-w-4xl">
+              <DashboardPreview />
+            </div>
+            <div className="mt-6 flex flex-wrap justify-center gap-4 text-sm">
+              <span className="growth-pill">
+                <TrendingUp className="h-3.5 w-3.5" /> +12% confidence
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                🔥 Daily streaks
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                32 conversations completed
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* 7) Testimonials */}
+        <section className="section-spacing">
+          <div className="page-container max-w-6xl">
+            <SectionHeading
+              eyebrow="Social proof"
+              title="People like you are getting better at talking"
+            />
+            <div className="r-grid-1-3 mt-10">
+              {testimonials.map((t) => (
+                <Card key={t.name} className="p-6">
+                  <Quote className="h-6 w-6 text-accent" />
+                  <p className="mt-3 text-sm leading-relaxed">{t.quote}</p>
+                  <p className="mt-4 text-sm font-semibold">{t.name}</p>
+                  <div className="mt-1 flex gap-0.5 text-accent">
+                    {Array.from({ length: 5 }).map((_, i) => (
+                      <Star key={i} className="h-3.5 w-3.5 fill-current" />
+                    ))}
+                  </div>
+                </Card>
+              ))}
+            </div>
+            <p className="mt-6 text-center text-xs text-muted-foreground">
+              Illustrative reviews for this product demo.
             </p>
           </div>
-          <div className="flex items-center gap-3">
-            {onboarding ? (
-              <button
-                type="button"
-                onClick={() => setPersonalityModalOpen(true)}
-                className="rounded-full bg-primary/10 px-3 py-2 text-xs font-medium text-primary shadow-[0_0_0_1px_rgba(124,58,237,0.15)] transition hover:brightness-105"
-              >
-                {personality}
-              </button>
-            ) : null}
-            <ThemeToggle />
-            {authed ? (
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-border/70 bg-card/40 transition hover:scale-[1.02] hover:border-primary/60"
-                aria-label="Sign out"
-              >
-                <LogOut className="h-4 w-4 text-muted-foreground" />
-              </button>
-            ) : null}
-          </div>
-        </motion.div>
+        </section>
 
-        {!onboarding ? (
-          <div className="flex flex-1 min-h-0 items-center justify-center pb-10">
-            <div className="w-full max-w-3xl px-1">
-              {profileError ? (
-                <div className="mb-4 rounded-2xl border border-red-400/40 bg-red-400/10 p-3 text-sm text-red-200">
-                  {profileError}
-                </div>
-              ) : null}
-              <OnboardingForm onSubmit={handleOnboardingSubmit} />
+        {/* 8) Pricing (Demo) */}
+        <section id="pricing" className="section-muted section-spacing">
+          <div className="page-container max-w-6xl">
+            <SectionHeading
+              eyebrow="Upgrade when ready"
+              title="Start free. Go deeper when you feel the progress."
+              description="Build the habit on Starter. Unlock unlimited practice and advanced coaching when it feels right."
+            />
+            <div className="mt-10">
+              <PricingCards />
             </div>
+            <p className="mx-auto mt-6 flex max-w-md items-center justify-center gap-2 text-center text-xs text-muted-foreground">
+              <ShieldCheck className="h-4 w-4 text-success" />
+              Demo checkout only — no real payment processed.
+            </p>
           </div>
-        ) : (
-          <div className="flex flex-1 min-h-0 flex-col gap-4 pb-6">
-            <div className="flex items-center justify-between gap-3 rounded-3xl border border-border/60 bg-card/35 px-4 py-3 backdrop-blur-md">
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Sparkles className="h-4 w-4 text-accent" />
-                Mood/Personality: <span className="font-semibold text-foreground">{personality}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => void analyzeConversation()}
-                disabled={busy || sessionLoading || messages.length < 3}
-                className="rounded-xl bg-gradient-to-r from-accent to-primary px-3 py-2 text-xs font-medium text-black shadow-[0_10px_30px_rgba(124,58,237,0.18)] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Analyze my chat
-              </button>
-            </div>
+        </section>
 
-            <div className="flex flex-1 min-h-0 flex-col gap-3 rounded-3xl border border-border/60 bg-card/30 p-3 shadow-[0_20px_70px_rgba(124,58,237,0.06)] backdrop-blur-md">
-              <div className="flex-1 min-h-0">
-                <ChatWindow messages={messages} typing={typing} />
-              </div>
-
-              <div className="flex items-end gap-2 rounded-3xl bg-card/40 p-2 backdrop-blur-md">
-                <input
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  placeholder="Type your message…"
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      void sendMessage();
-                    }
-                  }}
-                  disabled={sessionLoading || busy || !canChat}
-                  className="flex-1 rounded-2xl border border-border bg-background px-4 py-3 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-60"
-                />
-                <button
-                  type="button"
-                  disabled={!canChat || busy || !input.trim()}
-                  onClick={() => void sendMessage()}
-                  className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-[0_0_0_1px_rgba(157,104,255,0.30)] transition hover:-translate-y-[1px] hover:shadow-[0_18px_50px_rgba(157,104,255,0.30)] disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <Send className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
+        {/* 9) Premium Feature Preview */}
+        <section className="section-spacing">
+          <div className="page-container max-w-6xl">
+            <SectionHeading
+              eyebrow="AuraTalk Pro"
+              title="Unlock deeper coaching when you're ready"
+              description="See what's waiting when you've built momentum — unlimited practice and tools that go further."
+            />
+            <LockedFeaturesGrid className="mt-10" />
           </div>
-        )}
-      </section>
+        </section>
 
-      <AnimatePresence>
-        {personalityModalOpen && onboarding ? (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-            onClick={() => setPersonalityModalOpen(false)}
-          >
-            <motion.div
-              initial={{ opacity: 0, y: 10, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 10, scale: 0.98 }}
-              transition={{ duration: 0.2 }}
-              className="w-full max-w-3xl rounded-3xl border border-border/70 bg-card/50 p-5 backdrop-blur-md"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-lg font-semibold">Pick your girl vibe</h2>
-                <button
-                  type="button"
-                  onClick={() => setPersonalityModalOpen(false)}
-                  className="rounded-xl border border-border/70 bg-card/40 px-3 py-1 text-xs transition hover:border-primary/60"
-                >
-                  Close
-                </button>
-              </div>
-              <PersonalityPicker selected={personality} onChange={setPersonality} />
-            </motion.div>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+        {/* 10) Strong CTA */}
+        <section className="section-spacing pb-20 tab:pb-24 laptop:pb-28">
+          <div className="glass-panel page-container max-w-3xl px-5 py-10 text-center sm:px-10 sm:py-14">
+            <h2 className="text-balance text-3xl font-bold tracking-tight sm:text-4xl">
+              Your next conversation doesn&apos;t have to feel scary.
+            </h2>
+            <p className="mx-auto mt-4 max-w-lg text-pretty text-muted-foreground">
+              Practice privately. Build confidence. Communicate better — one
+              conversation at a time.
+            </p>
+            <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+              <CtaButton label="Start Practicing Free" />
+              <Link href="#pricing">
+                <span className="btn-secondary inline-flex h-12 items-center rounded-xl px-6 text-sm font-semibold">
+                  Compare plans
+                </span>
+              </Link>
+            </div>
+            <p className="mt-4 text-sm text-muted-foreground">
+              No pressure. No awkwardness. Practice privately.
+            </p>
+          </div>
+        </section>
+      </main>
 
-      <AnimatePresence>
-        {feedbackModalOpen && onboarding ? (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-            onClick={() => setFeedbackModalOpen(false)}
-          >
-            <motion.div
-              initial={{ opacity: 0, y: 10, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 10, scale: 0.98 }}
-              transition={{ duration: 0.2 }}
-              className="w-full max-w-3xl rounded-3xl border border-border/70 bg-card/50 p-5 backdrop-blur-md"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-lg font-semibold">Learning Mode</h2>
-                <button
-                  type="button"
-                  onClick={() => setFeedbackModalOpen(false)}
-                  className="rounded-xl border border-border/70 bg-card/40 px-3 py-1 text-xs transition hover:border-primary/60"
-                >
-                  Close
-                </button>
-              </div>
-              <FeedbackPanel feedback={feedback} />
-            </motion.div>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
-    </main>
+      <footer className="border-t border-border/70 py-8">
+        <div className="page-container flex max-w-6xl flex-col items-center justify-between gap-3 text-sm text-muted-foreground sm:flex-row">
+          <p>© {new Date().getFullYear()} AuraTalk — practice with confidence.</p>
+          <div className="flex items-center gap-4 text-xs">
+            <Link href="/pricing" className="hover:text-foreground">
+              Pricing
+            </Link>
+            <Link href="/login" className="hover:text-foreground">
+              Sign in
+            </Link>
+            <span>18+</span>
+          </div>
+        </div>
+      </footer>
+    </MarketingShell>
   );
 }

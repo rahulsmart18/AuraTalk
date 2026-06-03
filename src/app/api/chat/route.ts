@@ -1,80 +1,126 @@
+import { withErrorHandling, parseBody, jsonOk, jsonError, ApiError } from "@/lib/api/respond";
+import { chatSchema } from "@/lib/validation/schemas";
+import { getCurrentUser } from "@/lib/auth";
+import { getOwnedSession, saveMessagePair } from "@/lib/db";
+import {
+  resolveHistoryForAI,
+  recentUserTextsFromAIHistory,
+} from "@/lib/chat-history";
+import {
+  recordMessageInMemory,
+  getCommunicationMemory,
+  memoryCoachingFocus,
+} from "@/lib/communication-memory";
+import { checkUsage, recordPractice } from "@/lib/progress";
 import { generateAIReply } from "@/lib/ai";
-import { saveMessage } from "@/lib/db";
-import { getSupabaseServerClient } from "@/lib/supabase";
-import { getUserIdFromRequest } from "@/lib/auth";
-import { ChatMessage, OnboardingData, PERSONALITIES } from "@/types/chat";
-import { z } from "zod";
+import { SCENARIO_MAP, isScenarioAllowed } from "@/lib/scenarios";
+import { isConversationStyleAllowed } from "@/lib/style-access";
+import { type ChatMessage, type Plan } from "@/types/chat";
 import { randomId } from "@/lib/utils";
 
-const chatSchema = z.object({
-  sessionId: z.string().nullable().optional(),
-  onboarding: z.custom<OnboardingData>(),
-  personality: z.enum(PERSONALITIES),
-  history: z.array(
-    z.object({
-      role: z.enum(["system", "user", "assistant"]),
-      content: z.string(),
-    }),
-  ),
-  latestUserMessage: z.string().min(1),
-});
+export const runtime = "nodejs";
 
-export async function POST(req: Request) {
-  try {
-    const body = await req.json();
-    const parsed = chatSchema.parse(body);
+export const POST = withErrorHandling(async (req) => {
+  const parsed = await parseBody(req, chatSchema);
 
-    const age = Number(parsed.onboarding.age);
-    if (!Number.isFinite(age) || age < 18) {
-      return Response.json(
-        { error: "Only 18+ users can use this app." },
-        { status: 403 },
-      );
-    }
+  if (parsed.onboarding.age < 18) {
+    throw new ApiError("Only 18+ users can use this app.", 403);
+  }
 
-    const userId = await getUserIdFromRequest(req);
+  const user = await getCurrentUser();
+  if (!user) throw new ApiError("Not authenticated", 401, "unauthenticated");
+  const userId = user._id.toString();
+  const plan = (user.plan ?? "free") as Plan;
 
-    // Confirm the session belongs to the authenticated user.
-    if (parsed.sessionId) {
-      const supabase = getSupabaseServerClient();
-      if (!supabase) throw new Error("Supabase is not configured on server");
-      const { data: sessionRow, error: sessionError } = await supabase
-        .from("chat_sessions")
-        .select("id")
-        .eq("id", parsed.sessionId)
-        .eq("user_id", userId)
-        .single();
+  // Premium scenario gating.
+  if (parsed.scenario && !isScenarioAllowed(parsed.scenario, plan)) {
+    return jsonError(
+      "This scenario is part of AuraTalk Pro.",
+      402,
+      "premium_required",
+    );
+  }
 
-      if (sessionError || !sessionRow) {
-        return Response.json(
-          { error: "Invalid session for this user" },
-          { status: 403 },
-        );
-      }
-    }
+  // Free-tier daily usage gate.
+  const usage = await checkUsage(userId, plan);
+  if (!usage.allowed) {
+    return jsonError(
+      "You've reached today's free practice limit.",
+      402,
+      "limit_reached",
+    );
+  }
 
-    const assistantText = await generateAIReply(parsed);
-    const assistantMessage: ChatMessage = {
+  if (parsed.sessionId) {
+    const owned = await getOwnedSession(parsed.sessionId, userId);
+    if (!owned) throw new ApiError("Invalid session for this user.", 403);
+  }
+
+  if (!isConversationStyleAllowed(parsed.conversationStyle, plan)) {
+    return jsonError("Dark Humor is part of AuraTalk Pro.", 402, "premium_required");
+  }
+
+  const history = await resolveHistoryForAI({
+    sessionId: parsed.sessionId,
+    userId,
+    clientHistory: parsed.history,
+    latestUserMessage: parsed.latestUserMessage,
+  });
+
+  // Request body reflects current UI; do not override with stale session meta.
+  const scenarioId = parsed.scenario ?? "friendly";
+  const partnerGender = parsed.partnerGender;
+  const scenarioHint = scenarioId ? SCENARIO_MAP[scenarioId]?.hint : undefined;
+
+  const memory = await getCommunicationMemory(userId);
+  const memoryFocus = memoryCoachingFocus(
+    memory,
+    recentUserTextsFromAIHistory(history, 6),
+    parsed.latestUserMessage,
+  );
+
+  const assistantText = await generateAIReply({
+    onboarding: parsed.onboarding,
+    conversationStyle: parsed.conversationStyle,
+    partnerGender,
+    history,
+    latestUserMessage: parsed.latestUserMessage,
+    scenarioHint,
+    memorySummary: memory?.coachingSummary,
+    coachingFocus: memoryFocus,
+  });
+
+  const assistantMessage: ChatMessage = {
+    id: randomId(),
+    role: "assistant",
+    content: assistantText,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (parsed.sessionId) {
+    const userMessage: ChatMessage = {
       id: randomId(),
-      role: "assistant",
-      content: assistantText,
+      role: "user",
+      content: parsed.latestUserMessage,
       createdAt: new Date().toISOString(),
     };
-
-    if (parsed.sessionId) {
-      const userMessage: ChatMessage = {
-        id: randomId(),
-        role: "user",
-        content: parsed.latestUserMessage,
-        createdAt: new Date().toISOString(),
-      };
-      await saveMessage(parsed.sessionId, userId, userMessage);
-      await saveMessage(parsed.sessionId, userId, assistantMessage);
-    }
-
-    return Response.json({ message: assistantMessage });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Unexpected error";
-    return Response.json({ error: message }, { status: 400 });
+    await saveMessagePair(parsed.sessionId, userId, userMessage, assistantMessage);
+    const recentUser = recentUserTextsFromAIHistory(history, 5);
+    await recordMessageInMemory(
+      userId,
+      parsed.onboarding,
+      parsed.latestUserMessage,
+      recentUser,
+    );
   }
-}
+
+  const progress = await recordPractice(userId, 1);
+  const nextUsage = await checkUsage(userId, plan);
+
+  return jsonOk({
+    message: assistantMessage,
+    usage: nextUsage,
+    xp: progress.xp,
+    streak: progress.streakCurrent,
+  });
+});

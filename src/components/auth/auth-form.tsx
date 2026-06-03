@@ -1,0 +1,211 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Eye, EyeOff } from "lucide-react";
+import { useAuth } from "@/components/auth-provider";
+import { ApiRequestError } from "@/lib/api-client";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Field } from "@/components/ui/field";
+import { Logo } from "@/components/brand";
+
+type Mode = "login" | "signup";
+
+export function AuthForm({
+  mode,
+  googleEnabled,
+}: {
+  mode: Mode;
+  googleEnabled: boolean;
+}) {
+  const router = useRouter();
+  const params = useSearchParams();
+  const { login, register } = useAuth();
+
+  const [name, setName] = React.useState("");
+  const [email, setEmail] = React.useState("");
+  const [password, setPassword] = React.useState("");
+  const [showPassword, setShowPassword] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+
+  const next = params.get("next") || "/chat";
+  const oauthError = params.get("error");
+
+  const isSignup = mode === "signup";
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      if (isSignup) {
+        await register(name.trim(), email.trim(), password);
+      } else {
+        await login(email.trim(), password);
+      }
+      router.push(next);
+      router.refresh();
+    } catch (err) {
+      setError(
+        err instanceof ApiRequestError
+          ? err.message
+          : "Something went wrong. Please try again.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="w-full max-w-md">
+      <div className="mb-8 flex flex-col items-center text-center">
+        <Link href="/" aria-label="AuraTalk home">
+          <Logo size="lg" />
+        </Link>
+        <h1 className="mt-6 text-2xl font-bold tracking-tight">
+          {isSignup ? "Create your account" : "Welcome back"}
+        </h1>
+        <p className="mt-1.5 text-sm text-muted-foreground">
+          {isSignup
+            ? "Start practicing conversations in minutes."
+            : "Sign in to continue your practice."}
+        </p>
+      </div>
+
+      {oauthError ? (
+        <p className="mb-4 rounded-xl border border-danger/40 bg-danger/10 px-4 py-2.5 text-sm text-danger">
+          Google sign-in could not be completed. Please try again.
+        </p>
+      ) : null}
+
+      {googleEnabled ? (
+        <>
+          <a href="/api/auth/google" className="block">
+            <Button type="button" variant="outline" size="lg" className="w-full">
+              <GoogleIcon />
+              Continue with Google
+            </Button>
+          </a>
+          <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground">
+            <span className="h-px flex-1 bg-border" />
+            or use your email
+            <span className="h-px flex-1 bg-border" />
+          </div>
+        </>
+      ) : null}
+
+      <form onSubmit={onSubmit} className="grid gap-4" noValidate>
+        {isSignup ? (
+          <Field label="Name" htmlFor="name" required>
+            <Input
+              id="name"
+              autoComplete="name"
+              placeholder="Your name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+            />
+          </Field>
+        ) : null}
+
+        <Field label="Email" htmlFor="email" required>
+          <Input
+            id="email"
+            type="email"
+            autoComplete="email"
+            placeholder="you@example.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+          />
+        </Field>
+
+        <Field
+          label="Password"
+          htmlFor="password"
+          required
+          hint={isSignup ? "At least 8 characters." : undefined}
+        >
+          <div className="relative">
+            <Input
+              id="password"
+              type={showPassword ? "text" : "password"}
+              autoComplete={isSignup ? "new-password" : "current-password"}
+              placeholder="••••••••"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="pr-11"
+              required
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((s) => !s)}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              className="touch-target absolute right-1 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {showPassword ? (
+                <EyeOff className="h-4 w-4" />
+              ) : (
+                <Eye className="h-4 w-4" />
+              )}
+            </button>
+          </div>
+        </Field>
+
+        {error ? (
+          <p className="rounded-xl border border-danger/40 bg-danger/10 px-4 py-2.5 text-sm text-danger" role="alert">
+            {error}
+          </p>
+        ) : null}
+
+        <Button type="submit" size="lg" loading={busy} className="w-full">
+          {isSignup ? "Create account" : "Sign in"}
+        </Button>
+      </form>
+
+      <p className="mt-6 text-center text-sm text-muted-foreground">
+        {isSignup ? (
+          <>
+            Already have an account?{" "}
+            <Link href="/login" className="font-semibold text-primary hover:underline">
+              Sign in
+            </Link>
+          </>
+        ) : (
+          <>
+            New to AuraTalk?{" "}
+            <Link href="/signup" className="font-semibold text-primary hover:underline">
+              Create an account
+            </Link>
+          </>
+        )}
+      </p>
+    </div>
+  );
+}
+
+function GoogleIcon() {
+  return (
+    <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden>
+      <path
+        fill="#4285F4"
+        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.84 14.1a6.6 6.6 0 0 1 0-4.2V7.06H2.18a11 11 0 0 0 0 9.88l3.66-2.84Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 1.46 14.97.5 12 .5A11 11 0 0 0 2.18 7.06L5.84 9.9C6.71 7.3 9.14 4.75 12 4.75Z"
+      />
+    </svg>
+  );
+}

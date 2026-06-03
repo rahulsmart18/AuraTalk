@@ -1,65 +1,52 @@
+import { withErrorHandling, parseBody, jsonOk, ApiError } from "@/lib/api/respond";
+import { feedbackSchema } from "@/lib/validation/schemas";
+import { getCurrentUserId } from "@/lib/auth";
+import { getOwnedSession, saveFeedback } from "@/lib/db";
+import { recordAnalysis } from "@/lib/progress";
 import { generateSessionFeedback } from "@/lib/ai";
-import { saveFeedback } from "@/lib/db";
-import { getSupabaseServerClient } from "@/lib/supabase";
-import { getUserIdFromRequest } from "@/lib/auth";
-import { OnboardingData, PERSONALITIES } from "@/types/chat";
-import { z } from "zod";
 
-const feedbackSchema = z.object({
-  sessionId: z.string().nullable().optional(),
-  onboarding: z.custom<OnboardingData>(),
-  personality: z.enum(PERSONALITIES),
-  transcript: z.array(
-    z.object({
-      role: z.enum(["system", "user", "assistant"]),
-      content: z.string(),
-    }),
-  ),
-});
+export const runtime = "nodejs";
 
-export async function POST(req: Request) {
-  try {
-    const body = await req.json();
-    const parsed = feedbackSchema.parse(body);
+export const POST = withErrorHandling(async (req) => {
+  const parsed = await parseBody(req, feedbackSchema);
 
-    const age = Number(parsed.onboarding.age);
-    if (!Number.isFinite(age) || age < 18) {
-      return Response.json(
-        { error: "Only 18+ users can use this app." },
-        { status: 403 },
-      );
-    }
-
-    const userId = await getUserIdFromRequest(req);
-
-    // Confirm the session belongs to the authenticated user.
-    if (parsed.sessionId) {
-      const supabase = getSupabaseServerClient();
-      if (!supabase) throw new Error("Supabase is not configured on server");
-      const { data: sessionRow, error: sessionError } = await supabase
-        .from("chat_sessions")
-        .select("id")
-        .eq("id", parsed.sessionId)
-        .eq("user_id", userId)
-        .single();
-
-      if (sessionError || !sessionRow) {
-        return Response.json(
-          { error: "Invalid session for this user" },
-          { status: 403 },
-        );
-      }
-    }
-
-    const feedback = await generateSessionFeedback(parsed);
-
-    if (parsed.sessionId) {
-      await saveFeedback({ sessionId: parsed.sessionId, userId, feedback });
-    }
-
-    return Response.json({ feedback });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Unexpected error";
-    return Response.json({ error: message }, { status: 400 });
+  if (parsed.onboarding.age < 18) {
+    throw new ApiError("Only 18+ users can use this app.", 403);
   }
-}
+
+  const userId = await getCurrentUserId();
+  if (!userId) throw new ApiError("Not authenticated", 401, "unauthenticated");
+
+  if (parsed.sessionId) {
+    const owned = await getOwnedSession(parsed.sessionId, userId);
+    if (!owned) throw new ApiError("Invalid session for this user.", 403);
+  }
+
+  const feedback = await generateSessionFeedback({
+    onboarding: parsed.onboarding,
+    conversationStyle: parsed.conversationStyle,
+    partnerGender: parsed.partnerGender,
+    transcript: parsed.transcript,
+  });
+
+  if (parsed.sessionId) {
+    await saveFeedback({ sessionId: parsed.sessionId, userId, feedback });
+  }
+
+  const communicationScore = Math.round(
+    (feedback.respectScore + feedback.confidenceScore) / 2,
+  );
+  const progress = await recordAnalysis(userId, {
+    confidenceScore: feedback.confidenceScore,
+    communicationScore,
+  });
+
+  return jsonOk({
+    feedback,
+    progress: {
+      confidenceScore: progress.confidenceScore,
+      communicationScore: progress.communicationScore,
+      xp: progress.xp,
+    },
+  });
+});
